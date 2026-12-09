@@ -10,22 +10,32 @@ This repo has **no prebuilt binaries**. `build.sh` downloads the [Open Surface R
 
 ## Status
 
-| Works | Notes |
-|---|---|
-| Boot from internal storage (eMMC) | via the Surface 2 boot chain (see [How it boots](#how-it-boots)) |
-| Display, framebuffer console | `tegradrmfb`, 1920×1080 |
-| Touchscreen | Atmel `03EB:843C`, HID over I²C |
-| Type Cover (keyboard + trackpad) | `045E:07DA`, HID over I²C on `i2c-5`; it's hot-plugged and may take a moment to show up after boot |
-| Wi-Fi | Marvell 88W8797, `mwifiex_sdio` + bundled `wpa_supplicant` |
-| All 4 CPU cores | |
+There are two kernels:
+
+- **Open-RT's Linux 5.17**: what the USB installer puts on the tablet. It's proven and it's the fallback.
+- **Mainline Linux 7.4** (experimental, [`kernel/`](kernel/README.md)): built from this repo and installed next to 5.17. It's faster (CPU scaling up to 1.9 GHz), and sound and shutdown work. Booting it through the one-time **TEST** boot entry means a bad kernel only costs a forced power-off.
+
+| Works | 5.17 (installer) | Mainline 7.4 | Notes |
+|---|---|---|---|
+| Boot from internal storage (eMMC) | ✅ | ✅ | via the Surface 2 boot chain (see [How it boots](#how-it-boots)) |
+| Display, 1920×1080 | ✅ `tegradrmfb` | ✅ `simpledrm` on the firmware framebuffer | A real `tegra-drm` + DSI panel kernel exists but is still experimental ([details](kernel/README.md#test-log)) |
+| Touchscreen | ✅ | ✅ | Atmel `03EB:843C`, HID over I²C |
+| Type Cover (keyboard + trackpad) | ✅ | ✅ | `045E:07DA`, HID over I²C on `i2c-5`. It's hot-plugged, and now and then it's missed at boot: detach it and snap it back on |
+| Wi-Fi | ✅ | ✅ | Marvell 88W8797, `mwifiex_sdio` |
+| All 4 CPU cores | ✅ | ✅ | mainline: ACPI parking protocol (`kernel/patches/platsmp-surface.c`) |
+| CPU frequency scaling | ❌ fixed 1224 MHz | ✅ up to 1.9125 GHz | Tegra114 DFLL + `cpufreq-dt` (the `boot-fast` kernel) |
+| Speakers / headphones | ✅ | ✅ | WM8962. Mainline needed three fixes (see [`kernel/UPSTREAM.md`](kernel/UPSTREAM.md)) |
+| Reboot / shut down | ✅ | ✅ | mainline needed EFI power-off on arm32 |
+| Rotation, accelerometer | ✅ | ✅ | `auto-rotate` (see [tablet tuning](#step-8--tablet-tuning-recommended)) |
 
 | Doesn't work | Why |
 |---|---|
-| **USB port under Linux** (keyboards, sticks, everything) | The 5.17 Surface 2 kernel brings up the USB host but never sees a device (`tegra-phy … suspend ok`). The UEFI firmware *can* read USB, which is why a USB stick works for installing. |
-| Battery percentage (the battery itself works, and the tablet runs fine unplugged) | The kernel has the drivers (`bq27xxx`, `sbs-battery`), but the Surface 2 device tree has no battery node. The battery still charges normally. See [Battery](#battery-research-wanted). |
-| Bluetooth, cameras, microphones | Not supported by this kernel. |
+| **USB port under Linux** (keyboards, sticks, everything) | The 5.17 kernel brings up the USB host but never sees a device (`tegra-phy … suspend ok`). Mainline describes the port as a host with VBUS on, but that's **untested**. The UEFI firmware *can* read USB, which is why a USB stick works for installing. |
+| Battery percentage (the battery itself works, and the tablet runs fine unplugged) | The device tree has no fuel-gauge node, and the gauge hasn't been found yet. The battery still charges normally. See [Battery](#battery-research-wanted). |
+| Bluetooth, cameras | No driver or device-tree support yet. Microphones are untested on mainline. |
+| GPU acceleration | No 3D driver for Tegra 4 in Mesa. 2D acceleration through `xf86-video-opentegra` is in progress (see [Performance](#performance-whats-possible-what-isnt)). |
+| Netflix, Disney+, Prime Video (DRM video) | Widevine has no 32-bit ARM Linux build anymore. That's a licensing wall, not a driver one. |
 | Booting from microSD | The firmware can't boot from it. (Linux can use it as storage.) |
-| Newer kernels | No mainline or maintained Surface 2 kernel exists. 5.17-next from Open-RT is the newest one known to boot. |
 
 ---
 
@@ -161,7 +171,8 @@ Everything in it was tested on a real Surface 2:
 | 1 GB swap file, `swappiness=60` | Only 2 GB RAM and no zram in this kernel; without swap, Firefox freezes the whole desktop |
 | xfwm4 compositor **off** | No GPU acceleration, so every shadow and fade is drawn by the CPU. Turning it off makes dragging and scrolling noticeably snappier |
 | Adwaita-dark everywhere | Dark mode (GTK, Firefox, the LightDM login screen, Onboard) |
-| Firefox `user.js` | One content process, no smooth scrolling or animations, unloads tabs when memory is low |
+| Firefox `user.js` + `policies.json` | Few content processes, no smooth scrolling or animations, unloads tabs when memory is low, **uBlock Origin** preinstalled (less JavaScript to run, and every pixel is drawn by the CPU) |
+| Snappy UI | CPU floor raised to ~1 GHz on mainline (`cpu-snappy.service`, so a tap doesn't start from 306 MHz), the PNG icon theme `AdwaitaLegacy` (the SVG one starts a sandboxed `glycin` renderer for each icon), no GTK animations, no Notes/Clipman autostart. **Not** xfwm4 outline moves: their server grab got stuck with touch input |
 | Speakers unmuted, PipeWire + `pavucontrol` | WM8962 codec works; the ALSA mixer starts with the speaker path off |
 | mpv: `hwdec=no`, YouTube at 720p **H.264** | No hardware video decode; H.264 is the cheapest codec to decode in software. 720p plays, 1080p doesn't. Avoid YouTube in Firefox (VP9/AV1) |
 | Auto-rotate (`auto-rotate`) | Reads the HID accelerometer directly. It uses the **Windows** axis convention (upright: y=−1 g, face up: z=−1 g), so `iio-sensor-proxy` reports "face-down"/"undefined" and is masked. Locked to landscape while the Type Cover is attached |
@@ -176,11 +187,11 @@ Everything in it was tested on a real Surface 2:
 
 ## Performance: what's possible, what isn't
 
-Measured on the device (`/dev/mem`, CAR registers):
-
-- The CPU runs at a **fixed 1224 MHz** (12 MHz crystal × PLLX N=102). The Surface 2's Tegra 4 is rated for **1.7 GHz**. This 5.17 kernel can't scale it, because there's no Tegra114 DFLL/cpufreq support and no `vdd-cpu` rail in the DTB.
-- **Mainline now has it.** Tegra114 DFLL + CVB tables (`clk-tegra124-dfll-fcpu.c`) and Tegra114 support in `tegra124-cpufreq` were merged by Svyatoslav Ryhel (2025). A newer kernel, or a backport of those ~5 patches plus a Surface 2 DT node for the DFLL and CPU rail, could give about 40% more CPU. **Help wanted.**
-- **GPU:** there's no 3D driver for Tegra 4 (GR3D on T114 is undocumented). 2D (GR2D via host1x) might be reachable with opentegra-style work.
+- **CPU:** on 5.17 the CPU runs at a **fixed 1224 MHz** (12 MHz crystal × PLLX N=102, measured through `/dev/mem`). The **mainline `boot-fast` kernel** scales it with the Tegra114 DFLL: 17 steps up to **1.9125 GHz** (`cpufreq-dt`, `schedutil`). That needed a `vdd-cpu` rail plus a DFLL node in the Surface 2 DT, and one property mainline's `tegra114.dtsi` is missing (`nvidia,sample-rate`).
+- **Where the lag comes from now:** drawing. Without a GPU driver, the CPU draws every pixel of the 1920×1080 screen: Firefox, scrolling, window moves and video scaling.
+- **GPU:** Mesa has no driver for Tegra 4's GR3D. The libre-tegra project has an experimental `grate` Gallium branch with Tegra114 support (see [ROADMAP](ROADMAP.md)). Even then, GTK3/XFCE would still draw with cairo on the CPU.
+- **2D acceleration (in progress):** mainline supports the Tegra114 GR2D/GR3D engines through host1x. `xf86-video-opentegra` supports Tegra114 and uses them for EXA (copies and fills), Render and Xv overlays. It needs the `tegra-drm` display kernel, which still loses the panel after a modeset.
+- **Video:** use mpv at 720p H.264 (software decode). DRM-protected services can't work (no 32-bit Widevine).
 - **Sensors (for whoever adds auto-rotate, ambient light etc.):** a HID sensor hub on `i2c-0 0x28` (`045E:07BD`) exposes `accel_3d`, `gyro_3d`, `dev_rotation` and `als` via IIO. There's also `nct1008` (temperature, `2-004c`), `tps65090` (charger, `4-0048`) and `palmas` (PMIC/RTC, `4-0058`).
 
 ---
@@ -196,6 +207,17 @@ UEFI firmware (Secure Boot disabled by Yahallo)
                     reads \cmdline.txt:
                     dtb=tegra114-microsoft-surface-2.dtb root=/dev/mmcblk0p2 rootwait rw console=tty1 cpuidle.off=1
 ```
+
+That's the chain the installer sets up. Installing the mainline kernel (`kernel/`) adds to it:
+
+```
+\EFI\Microsoft\Boot\bcd   default "Arch Linux"   → \test.efi     → \boot.efi   (the promoted kernel)
+                          one-time "TEST kernel" → \test-try.efi → \btry.efi   (kswitch try …)
+\boot-5.17.efi                                   Open-RT's kernel, kept as the fallback
+\boot-safe.efi  \boot-fast.efi  \boot-drm.efi    mainline builds; each carries its own dtb= in its built-in cmdline
+```
+
+`kswitch try safe|fast|FILE` boots a kernel once, `kswitch promote …` makes it the default, and `kswitch default-old` goes back to 5.17. If even the boot menu breaks, type `fix` on the USB installer stick.
 
 Internal storage layout (`arch-emmc.img`, GPT):
 
@@ -217,7 +239,7 @@ The installer stick is GPT with a single FAT32 partition holding Open-RT's WinPE
 - **Nura (postmarketOS) lists the Surface 2 as "not booting".**
 - **Open-RT's `archlinux-surface2.img.xz` on its own** uses an old 3.4 kernel with U-Boot from microSD. We only use its root filesystem.
 - **Firmware and FAT:** the Surface firmware is picky. Open-RT notes that FAT32 created on Linux with the "proper" type sometimes isn't recognized, and `W95 FAT32 (LBA)` is safest on MBR sticks. The GPT sticks produced here boot fine.
-- **pacman 7's download sandbox needs Landlock**, which the 5.17 kernel doesn't have (`restricting filesystem access failed because Landlock is not supported by the kernel` → `failed to retrieve some files`). `setup-desktop` adds `DisableSandbox` to `/etc/pacman.conf`. It also adds `IgnorePkg = linux-armv7`, because Arch's own kernel is never booted here.
+- **pacman 7's download sandbox needs Landlock**, which the 5.17 kernel doesn't have (`restricting filesystem access failed because Landlock is not supported by the kernel` → `failed to retrieve some files`). `setup-desktop` adds `DisableSandbox` to `/etc/pacman.conf`. It also adds `IgnorePkg = linux-armv7`, because Arch's own kernel is never booted here. (The mainline kernel in `kernel/` has Landlock, so the sandbox could come back once that's the default.)
 - **macOS:** it never auto-mounts EFI System Partitions (`diskutil mount diskNs1`). Raw `dd` needs Full Disk Access.
 
 ## Battery (research wanted)

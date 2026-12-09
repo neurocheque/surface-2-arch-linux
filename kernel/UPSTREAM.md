@@ -18,12 +18,12 @@ Status values: **todo**, **ready** (verified on hardware, patch written), **sent
 
 | # | Area | What | Status |
 |---|------|------|--------|
-| 6 | `arch/arm/boot/dts/nvidia/tegra114-microsoft-surface-2*.dts` | Board DT (base + DFLL variant). | todo, after the above lands |
-| 7 | `arch/arm/mach-tegra` | Skip the secure-only EVP/SB_CTRL writes when running non-secure under TrustZone. Needs a clean detection method, not a hard-coded board check. | todo |
-| 8 | `platsmp-surface.c` | Secondary CPUs via the ACPI parking protocol on arm32. | todo (design discussion first) |
-| 9 | `i2c-hotplug-gpio.c` | Type Cover hotplug I2C mux driver (from Open-RT). | todo, check whether someone already posted it |
-| 10 | `clk-tegra114.c` display | Don't re-parent DISP1/DISP2/DSI when the firmware framebuffer is live. | local-only for now (better: simpledrm/handover) |
-| 11 | EFI stub `dtb=` | Always honour `dtb=` even when Secure Boot state is unknown. | local-only (jailbreak-specific) |
+| 7 | `arch/arm/boot/dts/nvidia/tegra114-microsoft-surface-2*.dts` | Board DT (base + DFLL variant). | todo, after the above lands |
+| 8 | `arch/arm/mach-tegra` | Skip the secure-only EVP/SB_CTRL writes when running non-secure under TrustZone. Needs a clean detection method, not a hard-coded board check. | todo |
+| 9 | `platsmp-surface.c` | Secondary CPUs via the ACPI parking protocol on arm32. | todo (design discussion first) |
+| 10 | `i2c-hotplug-gpio.c` | Type Cover hotplug I2C mux driver (from Open-RT). | todo, check whether someone already posted it |
+| 11 | `clk-tegra114.c` display | Don't re-parent DISP1/DISP2/DSI when the firmware framebuffer is live. | local-only for now (better: simpledrm/handover) |
+| 12 | EFI stub `dtb=` | Always honour `dtb=` even when Secure Boot state is unknown. | local-only (jailbreak-specific) |
 
 ## Before sending
 
