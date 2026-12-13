@@ -102,24 +102,11 @@ if 'TEGRA114_CLK_PLL_P_OUT1, TEGRA114_CLK_CLK_MAX, 9600000' not in s:
     open(p, 'w').write(s)
 PY2
 echo "pll_p_out1 9.6 MHz init applied"
-# wm8962: configure_bclk() provisionally enables SYSCLK to read DSPCLK_DIV and then turns it
-# off again if bias != ON -- even when DAPM already had SYSCLK on (forced by mic detect on this
-# board). Result: SYSCLK off behind DAPM's back -> DC servo timeout, silent DAC. Only undo what
-# we did.
-python3 - "$K/sound/soc/codecs/wm8962.c" <<'PY3'
-import sys
-p=sys.argv[1]; s=open(p).read()
-a="\tif (snd_soc_dapm_get_bias_level(dapm) != SND_SOC_BIAS_ON)\n\t\tsnd_soc_component_update_bits(component, WM8962_CLOCKING2,\n\t\t\t\tWM8962_SYSCLK_ENA_MASK, WM8962_SYSCLK_ENA);\n"
-b="\tif (snd_soc_dapm_get_bias_level(dapm) != SND_SOC_BIAS_ON)\n\t\tsnd_soc_component_update_bits(component, WM8962_CLOCKING2,\n\t\t\t\tWM8962_SYSCLK_ENA_MASK, 0);\n"
-if "sysclk_was_on" in s: sys.exit(0)
-assert s.count(a)==1 and s.count(b)==1, "wm8962 pattern"
-s=s.replace(a,"\tsysclk_was_on = snd_soc_component_read(component, WM8962_CLOCKING2) & WM8962_SYSCLK_ENA;\n\tif (!sysclk_was_on)\n\t\tsnd_soc_component_update_bits(component, WM8962_CLOCKING2,\n\t\t\t\tWM8962_SYSCLK_ENA_MASK, WM8962_SYSCLK_ENA);\n")
-s=s.replace(b,"\tif (!sysclk_was_on)\n\t\tsnd_soc_component_update_bits(component, WM8962_CLOCKING2,\n\t\t\t\tWM8962_SYSCLK_ENA_MASK, 0);\n")
-s=s.replace("\tint dspclk, i;\n","\tint dspclk, i;\n\tbool sysclk_was_on;\n",1) if "\tint dspclk, i;\n" in s else s
-assert "bool sysclk_was_on" in s, "decl"
-open(p,'w').write(s)
-PY3
-echo "wm8962 sysclk fix applied"
+# wm8962: configure_bclk() turned SYSCLK off behind DAPM (silent DAC, "DC servo timed out").
+# Apply the exact patch sent upstream (patches/upstream/0003-ASoC-wm8962-*.patch).
+P3=$(ls "$(dirname "$0")"/upstream/0003-ASoC-wm8962-*.patch)
+if git -C "$K" apply -R --check "$P3" 2>/dev/null; then echo "wm8962 upstream patch already applied"
+else git -C "$K" apply "$P3" && echo "wm8962 upstream patch applied"; fi
 # Power-off: arm32 never registers the EFI power-off handler (efi_poweroff_required() is
 # __weak false), and the Palmas PMIC power-off doesn't work under the Surface's TrustZone ->
 # "reboot: Power down" then hang with RCU stalls. Reboot already uses EFI ResetSystem, so use
