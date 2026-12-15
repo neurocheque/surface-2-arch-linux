@@ -1,0 +1,39 @@
+#!/bin/bash
+# surface-bt start|stop|status - Bluetooth on the Surface 2 (opt-in, experimental).
+#
+# The Marvell 88W8797's Bluetooth is wired to UART-D (/dev/ttyTHS1, 3 Mbaud, RTS/CTS). It only
+# works with the Windows RT "FP62_WIN7 14.62.17.p215 BT_UART" combo firmware: linux-firmware's
+# sd8797 builds have no UART Bluetooth, and the Surface 2's own 14.62.28.p58 breaks Wi-Fi.
+# Put that firmware at /opt/surface-bt/fw-win7.bin (see UniSphere's firmware guide:
+# https://unisphere.systems/en/articles/linux-on-surface-2/firmware). We can't ship it.
+#
+# Pins (from UniSphere's research): power PK4 plus PK2 or PK0 depending on board revision,
+# host->BT wake PK3, BT->host wake PU6. Override the power pins with BT_PWR_GPIOS="84 82".
+set -u
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+FW=/opt/surface-bt/fw-win7.bin; LFW=/lib/firmware/mrvl/sd8797_uapsta.bin
+PWR=${BT_PWR_GPIOS:-"84 82"}          # PK4=84, PK2=82 (PK0=80 on some revisions)
+case "${1:-status}" in
+start)
+  [ -f "$FW" ] || { echo "missing $FW (Windows RT FP62_WIN7 firmware with UART Bluetooth)"; exit 1; }
+  [ -e /dev/ttyTHS1 ] || { echo "no /dev/ttyTHS1: needs a kernel with UART-D on serial-tegra"; exit 1; }
+  if ! mountpoint -q "$LFW"; then
+    mount --bind "$FW" "$LFW"
+    modprobe -r mwifiex_sdio; sleep 1; modprobe mwifiex_sdio; sleep 5
+  fi
+  dmesg | grep -i 'mwifiex.*version' | tail -1
+  args=""; for g in $PWR; do args="$args $g=1"; done
+  gpioset --daemonize -c gpiochip0 $args 2>/dev/null || gpioset -c gpiochip0 -z $args
+  sleep 0.5
+  systemd-run --unit=surface-btattach btattach -B /dev/ttyTHS1 -P h4 -S 3000000
+  sleep 3; bluetoothctl list ;;
+stop)
+  systemctl stop surface-btattach 2>/dev/null; pkill -f 'gpioset.*gpiochip0' 2>/dev/null
+  if mountpoint -q "$LFW"; then umount "$LFW"; modprobe -r mwifiex_sdio; sleep 1; modprobe mwifiex_sdio; fi
+  echo stopped ;;
+status)
+  mountpoint -q "$LFW" && echo "firmware: FP62_WIN7 (bind-mounted)" || echo "firmware: stock"
+  systemctl is-active surface-btattach 2>/dev/null | sed 's/^/btattach: /'
+  bluetoothctl list 2>/dev/null ;;
+*) echo "usage: surface-bt start|stop|status"; exit 2 ;;
+esac

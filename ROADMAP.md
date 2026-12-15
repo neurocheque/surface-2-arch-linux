@@ -7,13 +7,28 @@
 - **Snappy UI tuning** in `tablet-tune` (CPU floor, PNG icons, no animations, Firefox policies).
 
 ## Next
-1. **`tegra-drm` display:** the LTL106HL02 DSI panel lights up at boot, but goes black after any later modeset (rotation, DPMS). The DSI/DC registers are identical before and after, so the panel doesn't come back from sleep. Test kit18's "keep the panel on" change (`kernel/patches/apply.sh`), then fix it properly (panel reset polarity and timing, MIPI calibration `-110`).
-2. **2D acceleration:** `xf86-video-opentegra` (EXA on GR2D, Render on GR3D, Xv overlays) on the `boot-drm` kernel with `DRM_TEGRA_STAGING`. It needs item 1 first.
-3. **Upstream** the generic fixes in [`kernel/UPSTREAM.md`](kernel/UPSTREAM.md): wm8962 SYSCLK, Tegra114 PLL_A table, `pll_p_out1` init, arm32 EFI power-off, `tegra114.dtsi` DFLL `sample-rate`.
-4. **Type Cover at boot:** `i2c-hotplug-gpio` sometimes misses a cover that's already attached. Re-check the detect line after probe.
-5. **USB host** on mainline: untested. Plug in a stick and check `lsusb`.
-6. **Landlock:** it's on in the mainline kernel (`CONFIG_SECURITY_LANDLOCK=y`). Once mainline is what the installer ships, `setup-desktop` can drop pacman's `DisableSandbox`. It's still needed on 5.17.
-7. **Deeper CPU idle:** `cpuidle.off=1` because Tegra's power-gated idle states need secure-only registers. Try plain WFI-based states for battery life.
+Ordered by payoff for effort. Items marked **[U]** come from [UniSphere Systems' Surface 2 research](https://unisphere.systems/en/articles/linux-on-surface-2) (thanks to @neurocheque for the pointer, [#1](https://github.com/sidchintamaneni/surface-2-arch-linux/issues/1)). Their work is on Open-RT's 5.17 kernel; everything here is re-implemented on mainline from their write-ups.
+
+| # | Item | Gain | Effort | Status |
+|---|---|---|---|---|
+| 1 | **[U] CPU clock skipper:** clear `SUPER_CCLKG_DIVIDER` (UEFI can leave a 3/4 skipper on) | up to +33% CPU | tiny | in kit20 (`patches/unisphere_fixes.py`), check with `surface-diag` |
+| 2 | **[U] Wi-Fi power save off** (firmware can hang) | stability | tiny | in `tablet-tune` |
+| 3 | **Thermal check at 1.9 GHz:** does `soctherm` probe and throttle? | safety | small | `surface-diag` runs a 60 s load test |
+| 4 | **[U] EMC 408 → 792 MHz:** timings are in ACPI `\_SB.PEPD.DVF6` (SSDT-6, `tegra11_emc_table` rev 0x42); mainline has `tegra114-emc.c`, so convert the table to DT `emc-timings` | ~+40% memory bandwidth | medium | `surface-diag` dumps the ACPI tables |
+| 5 | **Upstream series** in [`kernel/UPSTREAM.md`](kernel/UPSTREAM.md) | fewer local patches | small | 0003 (wm8962) in test |
+| 6 | **Bridge robustness:** Mac IP changes break it | dev workflow | small | todo |
+| 7 | **Type Cover missed at boot:** re-check detect after probe | reliability | small | todo |
+| 8 | **`tegra-drm`:** panel black after any modeset | real display driver | medium | kit18 keep-on, untested |
+| 9 | **2D acceleration:** `xf86-video-opentegra` (EXA/Render/Xv) | smoother UI, video scaling | medium | needs 8 |
+| 10 | **[U] Bluetooth:** UART-D `ttyTHS1` 3 Mbaud RTS/CTS + Windows RT FP62_WIN7 firmware; two `mwifiex` fixes for that firmware | Bluetooth | medium | kernel/DT in kit20, `surface-bt` (needs firmware we can't ship) |
+| 11 | **[U] H.264 decode:** mainline `tegra-vde` (T114 supported) or UniSphere's AVP route | smooth video | medium-large | todo |
+| 12 | **USB host** on mainline | USB devices | small to test | todo |
+| 13 | **Battery:** `tps65090` charger, find the fuel gauge | battery % | medium | todo |
+| 14 | **[U] GPU clock 300 → 492 MHz** | faster GR3D | small, after 15 | todo |
+| 15 | **[U] OpenGL ES 2 via Grate:** texture pitch and 4096-index fixes | GPU acceleration | large | todo |
+| 16 | **Deeper CPU idle** (`cpuidle.off=1` today) | battery life | medium | todo |
+| 17 | **[U] Cameras:** new Tegra114 VI driver (CSI-B uses CIL-C lanes, left powered down by UEFI) | cameras | very large | todo |
+| 18 | HDMI, sleep, USB 3.0 | | unknown | not working for UniSphere either |
 
 ## Upstream-ish base: libre-tegra (codeberg.org/libre-tegra)
 - `linux` (branch `stable`): Linux 7.3.1 + experimental Tegra patches, including the grate host1x/GR3D work the Mesa driver needs.

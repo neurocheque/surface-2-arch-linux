@@ -135,4 +135,5 @@ s=s.replace(b, b+"\tif (s2_keep_on_done)\n\t\treturn 0;\n",1)
 open(p,'w').write(s)
 PY4
 echo "ltl106hl02 keep-on applied"
+python3 "$(dirname "$0")/unisphere_fixes.py" "$K"
 echo "patches applied"

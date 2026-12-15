@@ -486,3 +486,13 @@
 };
 
 /* CPU DVFS (DFLL) is enabled in tegra114-microsoft-surface-2-dfll.dts */
+
+/*
+ * Bluetooth: the Marvell 88W8797's BT side is on UART-D (/dev/ttyTHS1) at 3 Mbaud with
+ * RTS/CTS. The 8250 driver can't reach 3 Mbaud at this clock, so use serial-tegra.
+ * Attach from userspace (surface-bt). From UniSphere Systems' Surface 2 research.
+ */
+&uartd {
+	compatible = "nvidia,tegra30-hsuart";
+	status = "okay";
+};

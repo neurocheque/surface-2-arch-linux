@@ -1,0 +1,110 @@
+#!/bin/bash
+# surface-diag: measure what UniSphere Systems' Surface 2 research found, on the running kernel.
+#   - CPU clock skipper (SUPER_CCLKG_DIVIDER) and the real vs reported CPU clock
+#   - thermal zones (soctherm, NCT1008) under a short 4-core load, aborting at 90 C
+#   - EMC (memory) clock, and a dump of the ACPI tables that hold its timing table (\_SB.PEPD.DVF6)
+#   - Bluetooth UART, Wi-Fi firmware version, video decoder
+# Run as root. Results: /home/alarm/surface-diag/ (+ surface-diag.tar.gz next to it)
+set -u
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+OUT=/home/alarm/surface-diag; rm -rf "$OUT"; mkdir -p "$OUT/acpi"
+exec > >(tee "$OUT/report.txt") 2>&1
+h() { echo; echo "## $*"; }
+
+h "kernel"
+uname -a; grep -o 'dtb=[^ ]*' /proc/cmdline
+dmesg | grep -iE 'SUPER_CCLKG|unisphere' | tail -2
+
+h "CPU clock skipper (CAR 0x60006000 + 0x368/0x36c)"
+python3 - <<'PY'
+import mmap, os, struct
+fd = os.open("/dev/mem", os.O_RDONLY | os.O_SYNC)
+m = mmap.mmap(fd, 0x1000, mmap.MAP_SHARED, mmap.PROT_READ, offset=0x60006000)
+burst, cdiv = struct.unpack_from("<II", m, 0x368)
+print(f"CCLKG_BURST_POLICY  = {burst:#010x}")
+print(f"SUPER_CCLKG_DIVIDER = {cdiv:#010x}", "-> skipper ACTIVE" if cdiv else "-> no skipper (full speed)")
+if cdiv:
+    en = (cdiv >> 31) & 1; therm = (cdiv >> 30) & 1; dividend = (cdiv >> 8) & 0xff; divisor = cdiv & 0xff
+    print(f"   enable={en} use_therm_controls={therm} dividend={dividend} divisor={divisor}"
+          f" -> runs at about {(dividend+1)/(divisor+1):.2f}x when enabled")
+PY
+
+h "CPU frequency: reported vs measured (perf cycles on core 0, 2 s busy loop)"
+C=/sys/devices/system/cpu/cpu0/cpufreq
+[ -d $C ] && echo "driver $(cat $C/scaling_driver) governor $(cat $C/scaling_governor) max $(cat $C/scaling_max_freq) kHz"
+if command -v perf >/dev/null; then
+  ( taskset -c 0 timeout 3 sh -c 'while :; do :; done' ) & L=$!; sleep 0.5
+  echo "reported during load: $(cat $C/scaling_cur_freq 2>/dev/null) kHz"
+  perf stat -C 0 -e cycles -x, -- sleep 2 2>&1 | awk -F, '/cycles/{printf "measured: %.0f MHz\n", $1/2/1e6}'
+  wait $L 2>/dev/null
+else
+  echo "perf not installed (pacman -S perf) - skipping measured clock"
+fi
+
+h "thermal"
+for z in /sys/class/thermal/thermal_zone*; do [ -e "$z/temp" ] && echo "$(basename $z) $(cat $z/type): $(( $(cat $z/temp 2>/dev/null || echo 0) / 1000 )) C"; done
+for hw in /sys/class/hwmon/hwmon*; do n=$(cat $hw/name); for t in $hw/temp*_input; do [ -e "$t" ] && echo "$n $(basename $t): $(( $(cat $t) / 1000 )) C"; done; done
+dmesg | grep -iE 'soctherm|thermal' | tail -4
+
+h "thermal under 60 s of 4-core load (stops at 90 C)"
+maxt() { cat /sys/class/thermal/thermal_zone*/temp /sys/class/hwmon/hwmon*/temp*_input 2>/dev/null | sort -n | tail -1; }
+P=""; for i in 1 2 3 4; do ( timeout 60 sh -c 'while :; do :; done' ) & P="$P $!"; done
+for s in $(seq 5 5 60); do sleep 5; t=$(( $(maxt) / 1000 )); echo "t=${s}s max=${t} C freq=$(cat $C/scaling_cur_freq 2>/dev/null)"; [ "$t" -ge 90 ] && { echo "ABORT: 90 C"; kill $P 2>/dev/null; break; }; done
+wait 2>/dev/null
+
+h "EMC (memory clock)"
+grep -E ' (emc|pll_m|pll_c) ' /sys/kernel/debug/clk/clk_summary 2>/dev/null | awk '{print $1, $5}'
+dmesg | grep -iE 'tegra-mc|emc' | tail -4
+
+h "ACPI tables (EMC timings live in \\_SB.PEPD.DVF6, SSDT-6 per UniSphere)"
+python3 - "$OUT/acpi" <<'PY'
+import mmap, os, re, struct, subprocess, sys
+out = sys.argv[1]
+rsdp = None
+for src in ("/sys/firmware/efi/systab",):
+    try:
+        m = re.search(r"ACPI20=(0x[0-9a-f]+)", open(src).read())
+        if m: rsdp = int(m.group(1), 16)
+    except OSError: pass
+if rsdp is None:
+    m = re.search(r"ACPI 2\.0=(0x[0-9a-f]+)", subprocess.run(["dmesg"], capture_output=True, text=True).stdout)
+    if m: rsdp = int(m.group(1), 16)
+if rsdp is None:
+    print("RSDP not found (no ACPI20 in systab or dmesg)"); sys.exit(0)
+fd = os.open("/dev/mem", os.O_RDONLY | os.O_SYNC)
+def read(addr, n):
+    base = addr & ~0xfff; off = addr - base
+    m = mmap.mmap(fd, (off + n + 0xfff) & ~0xfff, mmap.MAP_SHARED, mmap.PROT_READ, offset=base)
+    b = m[off:off + n]; m.close(); return b
+r = read(rsdp, 36)
+print(f"RSDP @ {rsdp:#x}: {r[:8]!r} rev {r[15]}")
+if r[:8] != b"RSD PTR ": sys.exit(0)
+xsdt = struct.unpack_from("<Q", r, 24)[0]
+hdr = read(xsdt, 36); ln = struct.unpack_from("<I", hdr, 4)[0]
+entries = struct.unpack_from(f"<{(ln-36)//8}Q", read(xsdt, ln), 36)
+tables = list(entries)
+seen = {}
+for a in tables:
+    h = read(a, 36); sig = h[:4].decode(errors="replace"); n = struct.unpack_from("<I", h, 4)[0]
+    if n > 1 << 20: print(f"skip {sig} @ {a:#x}: bad length {n}"); continue
+    data = read(a, n)
+    seen[sig] = seen.get(sig, 0) + 1
+    name = f"{sig}{seen[sig] if sig in ('SSDT',) else ''}.dat"
+    open(os.path.join(out, name), "wb").write(data)
+    hit = " <-- contains DVF6" if b"DVF6" in data else ""
+    print(f"{name:12} @ {a:#010x} {n:6} bytes oem={data[16:24].decode(errors='replace').strip()}{hit}")
+    if sig == "FACP":
+        dsdt = struct.unpack_from("<Q", data, 140)[0] if n >= 148 else 0
+        dsdt = dsdt or struct.unpack_from("<I", data, 40)[0]
+        d = read(dsdt, struct.unpack_from("<I", read(dsdt, 36), 4)[0])
+        open(os.path.join(out, "DSDT.dat"), "wb").write(d)
+        print(f"DSDT.dat     @ {dsdt:#010x} {len(d):6} bytes" + (" <-- contains DVF6" if b"DVF6" in d else ""))
+PY
+
+h "Bluetooth / Wi-Fi / video"
+ls -l /dev/ttyTHS* 2>/dev/null || echo "no /dev/ttyTHS* (UART-D not on serial-tegra)"
+dmesg | grep -iE 'mwifiex.*(version|FW|driver)|ttyTHS|serial-tegra' | tail -4
+ls /dev/video* 2>/dev/null; dmesg | grep -iE 'tegra-vde|vde' | tail -2
+
+tar -C "$(dirname $OUT)" -czf "$OUT.tar.gz" "$(basename $OUT)"; chown -R alarm: "$OUT" "$OUT.tar.gz"
+echo; echo "Saved: $OUT/report.txt and $OUT.tar.gz"

@@ -260,6 +260,8 @@ There's no SBS battery (`0x0b`) or TI bq27xxx (`0x55`) on any Tegra I²C bus. Ne
 
 ## Credits
 
+- **UniSphere Systems** ([Linux on Surface 2](https://unisphere.systems/en/articles/linux-on-surface-2)): the CPU clock-skipper quirk, where the EMC timing table lives in ACPI, Bluetooth on UART-D and the FP62 firmware `mwifiex` fixes. Re-implemented here from their write-ups (pointer from @neurocheque, issue #1).
+
 - **[Open Surface RT](https://open-rt.gitbook.io/open-surfacert/)**: Surface 2 kernel, boot chain, WinPE installer, Raspberry Pi OS and Arch images. This repo wouldn't exist without them.
 - **Yahallo**: @imbushuo, @Jeybee, @Leander. **Golden Keys**: @never_released & TheWack0lian. **Tegra Jailbreak USB**: @jwa4, @lgibson02.
 - **[Arch Linux ARM](https://archlinuxarm.org/)**.
