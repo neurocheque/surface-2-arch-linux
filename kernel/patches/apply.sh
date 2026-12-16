@@ -107,6 +107,10 @@ echo "pll_p_out1 9.6 MHz init applied"
 P3=$(ls "$(dirname "$0")"/upstream/0003-ASoC-wm8962-*.patch)
 if git -C "$K" apply -R --check "$P3" 2>/dev/null; then echo "wm8962 upstream patch already applied"
 else git -C "$K" apply "$P3" && echo "wm8962 upstream patch applied"; fi
+# tegra-vde: cross-task mutex unlock fix (patches/upstream/0007-*).
+P7=$(ls "$(dirname "$0")"/upstream/0007-media-tegra-vde-*.patch)
+if git -C "$K" apply -R --check "$P7" 2>/dev/null; then echo "tegra-vde lock patch already applied"
+else git -C "$K" apply "$P7" && echo "tegra-vde lock patch applied"; fi
 # Power-off: arm32 never registers the EFI power-off handler (efi_poweroff_required() is
 # __weak false), and the Palmas PMIC power-off doesn't work under the Surface's TrustZone ->
 # "reboot: Power down" then hang with RCU stalls. Reboot already uses EFI ResetSystem, so use

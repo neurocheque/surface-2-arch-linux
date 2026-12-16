@@ -509,3 +509,16 @@
 	compatible = "nvidia,tegra30-hsuart";
 	status = "okay";
 };
+
+/*
+ * Display controllers off in the base trees: simpledrm keeps the UEFI framebuffer and
+ * tegra-drm comes up render-only (gr2d/gr3d, /dev/dri/renderD*) for the GPU.
+ * The -drm tree turns them back on.
+ */
+&{/host1x@50000000/dc@54200000} {
+	status = "disabled";
+};
+
+&{/host1x@50000000/dc@54240000} {
+	status = "disabled";
+};

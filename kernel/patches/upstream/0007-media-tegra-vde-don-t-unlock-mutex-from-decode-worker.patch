@@ -1,0 +1,119 @@
+From: Siddharth Chintamaneni <sidchintamaneni@gmail.com>
+Subject: [PATCH] media: tegra-vde: don't release vde->lock from the decode worker
+
+tegra_vde_decode_begin() takes vde->lock in the m2m .device_run()
+callback and keeps it held while the hardware decodes. The lock is then
+released by tegra_vde_decode_abort(), which runs from the
+tegra_decode_complete() work item, i.e. from a kworker rather than the
+task that took it. A mutex must be released by its owner, and with
+CONFIG_DEBUG_MUTEXES=y the first decoded frame triggers:
+
+  DEBUG_LOCKS_WARN_ON(__owner_task(owner) != get_current())
+  WARNING: kernel/locking/mutex.c:1009 at __mutex_unlock_slowpath+0x364/0x538
+  Workqueue: tegra-vde tegra_decode_complete
+   __mutex_unlock_slowpath from tegra_vde_h264_decode_wait+0x6c/0xf4
+   tegra_vde_h264_decode_wait from tegra_decode_complete+0x18/0x48
+
+Since the legacy ioctl UAPI was removed, decoding is only reached through
+the m2m framework, which already runs one job at a time. The remaining
+purpose of the lock is to keep system suspend from powering the decoder
+down in the middle of a job. v4l2_m2m_suspend() does exactly that: it
+stops new jobs from being scheduled and waits for the running one to
+finish. Use it in the system sleep callbacks and drop vde->lock.
+
+This also fixes tegra_vde_pm_suspend() returning an error with the lock
+still held.
+
+Tested on a Microsoft Surface 2 (Tegra114): GStreamer v4l2slh264dec
+decodes 720p H.264 bit-exactly with libavcodec, without the warning.
+
+Fixes: 24d5d2bafb46 ("media: staging: tegra-vde: Support V4L stateless video decoder API")
+Signed-off-by: Siddharth Chintamaneni <sidchintamaneni@gmail.com>
+---
+diff --git a/drivers/media/platform/nvidia/tegra-vde/h264.c b/drivers/media/platform/nvidia/tegra-vde/h264.c
+index 2a2211671..61bd87c0c 100644
+--- a/drivers/media/platform/nvidia/tegra-vde/h264.c
++++ b/drivers/media/platform/nvidia/tegra-vde/h264.c
+@@ -539,13 +539,9 @@ static int tegra_vde_decode_begin(struct tegra_vde *vde,
+ 	unsigned int macroblocks_nb;
+ 	int err;
+ 
+-	err = mutex_lock_interruptible(&vde->lock);
+-	if (err)
+-		return err;
+-
+ 	err = pm_runtime_resume_and_get(dev);
+ 	if (err < 0)
+-		goto unlock;
++		return err;
+ 
+ 	/*
+ 	 * We rely on the VDE registers reset value, otherwise VDE
+@@ -587,9 +583,6 @@ static int tegra_vde_decode_begin(struct tegra_vde *vde,
+ put_runtime_pm:
+ 	pm_runtime_put_autosuspend(dev);
+ 
+-unlock:
+-	mutex_unlock(&vde->lock);
+-
+ 	return err;
+ }
+ 
+@@ -612,8 +605,6 @@ static void tegra_vde_decode_abort(struct tegra_vde *vde)
+ 		dev_err(dev, "DEC end: Failed to assert HW reset: %d\n", err);
+ 
+ 	pm_runtime_put_autosuspend(dev);
+-
+-	mutex_unlock(&vde->lock);
+ }
+ 
+ static int tegra_vde_decode_end(struct tegra_vde *vde)
+diff --git a/drivers/media/platform/nvidia/tegra-vde/vde.c b/drivers/media/platform/nvidia/tegra-vde/vde.c
+index 878a5b378..62b4865fb 100644
+--- a/drivers/media/platform/nvidia/tegra-vde/vde.c
++++ b/drivers/media/platform/nvidia/tegra-vde/vde.c
+@@ -333,7 +333,6 @@ static int tegra_vde_probe(struct platform_device *pdev)
+ 
+ 	INIT_LIST_HEAD(&vde->map_list);
+ 	mutex_init(&vde->map_lock);
+-	mutex_init(&vde->lock);
+ 	init_completion(&vde->decode_completion);
+ 
+ 	err = tegra_vde_iommu_init(vde);
+@@ -431,11 +430,13 @@ static __maybe_unused int tegra_vde_pm_suspend(struct device *dev)
+ 	struct tegra_vde *vde = dev_get_drvdata(dev);
+ 	int err;
+ 
+-	mutex_lock(&vde->lock);
++	v4l2_m2m_suspend(vde->m2m);
+ 
+ 	err = pm_runtime_force_suspend(dev);
+-	if (err < 0)
++	if (err < 0) {
++		v4l2_m2m_resume(vde->m2m);
+ 		return err;
++	}
+ 
+ 	return 0;
+ }
+@@ -449,7 +450,7 @@ static __maybe_unused int tegra_vde_pm_resume(struct device *dev)
+ 	if (err < 0)
+ 		return err;
+ 
+-	mutex_unlock(&vde->lock);
++	v4l2_m2m_resume(vde->m2m);
+ 
+ 	return 0;
+ }
+diff --git a/drivers/media/platform/nvidia/tegra-vde/vde.h b/drivers/media/platform/nvidia/tegra-vde/vde.h
+index abac0221d..6cf669ccc 100644
+--- a/drivers/media/platform/nvidia/tegra-vde/vde.h
++++ b/drivers/media/platform/nvidia/tegra-vde/vde.h
+@@ -102,7 +102,6 @@ struct tegra_vde {
+ 	void __iomem *vdma;
+ 	void __iomem *frameid;
+ 	struct device *dev;
+-	struct mutex lock;
+ 	struct mutex map_lock;
+ 	struct list_head map_list;
+ 	struct reset_control *rst;

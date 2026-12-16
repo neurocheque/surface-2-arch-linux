@@ -7,6 +7,14 @@
  */
 #include "tegra114-microsoft-surface-2-dfll.dts"
 
+&{/host1x@50000000/dc@54200000} {
+	status = "okay";
+};
+
+&{/host1x@50000000/dc@54240000} {
+	status = "okay";
+};
+
 &avdd_dsi_csi {
 	regulator-name = "avdd-dsi-csi";
 };
