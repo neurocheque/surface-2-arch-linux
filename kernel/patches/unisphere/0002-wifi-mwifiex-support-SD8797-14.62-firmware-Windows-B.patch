@@ -1,0 +1,106 @@
+From 0616413ffdf6d0c60eb4c1e239378e9faa21ea2a Mon Sep 17 00:00:00 2001
+From: unisphere <opensource@unisphere.systems>
+Date: Sun, 27 Sep 2026 10:58:31 -0700
+Subject: [PATCH 2/2] wifi: mwifiex: support SD8797 14.62 firmware (Windows
+ BT_UART builds)
+
+The SD8797 firmware 14.62.x shipped with the Microsoft Surface RT and
+Surface 2 Windows drivers enables Bluetooth over UART, which is how
+Bluetooth is wired on these boards. It predates several host commands
+used by mwifiex and answers them with result 0x2 (not supported):
+
+ - HostCmd_CMD_802_11_SCAN_EXT (0x107): every scan fails.
+   Use the legacy HostCmd_CMD_802_11_SCAN for firmware 14.x older than
+   14.66, and fall back at runtime if the firmware rejects SCAN_EXT.
+ - HostCmd_CMD_CHAN_REGION_CFG (0x242): fatal during initialization.
+ - HostCmd_CMD_MGMT_FRAME_REG (0x10c).
+   Treat "not supported" as success for these two optional commands.
+
+Firmware 14.66+ (linux-firmware) is not affected.
+
+---
+ cmdevt.c      | 10 ++++++++++
+ fw.h          |  1 +
+ sta_cmdresp.c | 25 ++++++++++++++++++++++++-
+ 3 files changed, 35 insertions(+), 1 deletion(-)
+
+diff --git a/cmdevt.c b/cmdevt.c
+index d6a61f8..9806b7b 100644
+--- a/cmdevt.c
++++ b/cmdevt.c
+@@ -1555,6 +1555,16 @@ int mwifiex_ret_get_hw_spec(struct mwifiex_private *priv,
+ 
+ 	adapter->fw_release_number = le32_to_cpu(hw_spec->fw_release_number);
+ 	adapter->fw_api_ver = (adapter->fw_release_number >> 16) & 0xff;
++	/* SD8797 firmware 14.62.x (Windows builds with Bluetooth over UART)
++	 * lacks SCAN_EXT; 14.66+ (linux-firmware) supports it.
++	 */
++	if (adapter->ext_scan && adapter->fw_api_ver == 14 &&
++	    ((adapter->fw_release_number >> 8) & 0xff) < 66) {
++		mwifiex_dbg(adapter, MSG,
++			    "firmware 14.%u: SCAN_EXT unsupported, using legacy scan\n",
++			    (adapter->fw_release_number >> 8) & 0xff);
++		adapter->ext_scan = false;
++	}
+ 	adapter->number_of_antenna =
+ 			le16_to_cpu(hw_spec->number_of_antenna) & 0xf;
+ 
+diff --git a/fw.h b/fw.h
+index 63c25c6..2c07ac7 100644
+--- a/fw.h
++++ b/fw.h
+@@ -463,6 +463,7 @@ enum mwifiex_channel_flags {
+ #define HostCmd_ACT_BITWISE_SET               0x0002
+ #define HostCmd_ACT_BITWISE_CLR               0x0003
+ #define HostCmd_RESULT_OK                     0x0000
++#define HostCmd_RESULT_NOT_SUPPORT            0x0002
+ #define HostCmd_ACT_MAC_RX_ON                 BIT(0)
+ #define HostCmd_ACT_MAC_TX_ON                 BIT(1)
+ #define HostCmd_ACT_MAC_WEP_ENABLE            BIT(3)
+diff --git a/sta_cmdresp.c b/sta_cmdresp.c
+index 1a4ae8a..69c9e3e 100644
+--- a/sta_cmdresp.c
++++ b/sta_cmdresp.c
+@@ -67,8 +67,19 @@ mwifiex_process_cmdresp_error(struct mwifiex_private *priv,
+ 			adapter->ps_mode = MWIFIEX_802_11_POWER_MODE_CAM;
+ 
+ 		break;
+-	case HostCmd_CMD_802_11_SCAN:
+ 	case HostCmd_CMD_802_11_SCAN_EXT:
++		/* Older firmware builds (e.g. SD8797 14.62.x shipped with the
++		 * Surface RT/Surface 2 Windows drivers, BT over UART) do not
++		 * implement SCAN_EXT. Use the legacy scan command from now on.
++		 */
++		if (adapter->ext_scan &&
++		    le16_to_cpu(resp->result) == HostCmd_RESULT_NOT_SUPPORT) {
++			mwifiex_dbg(adapter, MSG,
++				    "firmware rejected SCAN_EXT, using legacy scan\n");
++			adapter->ext_scan = false;
++		}
++		fallthrough;
++	case HostCmd_CMD_802_11_SCAN:
+ 		mwifiex_cancel_scan(adapter);
+ 		break;
+ 
+@@ -1228,6 +1239,18 @@ int mwifiex_process_sta_cmdresp(struct mwifiex_private *priv, u16 cmdresp_no,
+ 	struct mwifiex_adapter *adapter = priv->adapter;
+ 	void *data_buf = adapter->curr_cmd->data_buf;
+ 
++	/* Optional commands that older firmware does not implement: ignore
++	 * "not supported" instead of failing (fatal during initialization).
++	 */
++	if (le16_to_cpu(resp->result) == HostCmd_RESULT_NOT_SUPPORT &&
++	    (cmdresp_no == HostCmd_CMD_CHAN_REGION_CFG ||
++	     cmdresp_no == HostCmd_CMD_MGMT_FRAME_REG)) {
++		mwifiex_dbg(adapter, MSG,
++			    "cmd %#x not supported by firmware, ignored\n",
++			    cmdresp_no);
++		return 0;
++	}
++
+ 	/* If the command is not successful, cleanup and return failure */
+ 	if (resp->result != HostCmd_RESULT_OK) {
+ 		mwifiex_process_cmdresp_error(priv, resp);
+-- 
+2.53.0
+

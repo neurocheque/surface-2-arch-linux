@@ -136,7 +136,13 @@ open(p,'w').write(s)
 PY4
 echo "ltl106hl02 keep-on applied"
 python3 "$(dirname "$0")/unisphere_fixes.py" "$K"
+# UniSphere's own mwifiex patch for the Windows RT FP62 firmware (GPL-2.0, applies to 7.4 as-is)
+U2=$(ls "$(dirname "$0")"/unisphere/0002-wifi-mwifiex-*.patch)
+M=drivers/net/wireless/marvell/mwifiex
+if git -C "$K" apply -R --check --directory=$M "$U2" 2>/dev/null; then echo "unisphere mwifiex 0002 already applied"
+else git -C "$K" apply --directory=$M "$U2" && echo "unisphere mwifiex 0002 applied"; fi
 python3 "$(dirname "$0")/efi_restart.py" "$K"
 python3 "$(dirname "$0")/soctherm_fw_levels.py" "$K"
 python3 "$(dirname "$0")/speedo114.py" "$K"
+python3 "$(dirname "$0")/sbs_serial_pec.py" "$K"
 echo "patches applied"

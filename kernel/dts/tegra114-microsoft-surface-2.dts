@@ -96,6 +96,15 @@
 		status = "okay";
 		clock-frequency = <400000>;
 
+		/* Smart battery (SBS) gauge. From UniSphere Systems' Surface 2 kit (GPL-2.0). */
+		battery@b {
+			compatible = "sbs,sbs-battery";
+			reg = <0x0b>;
+			sbs,battery-detect-gpios = <&gpio TEGRA_GPIO(J, 5) GPIO_ACTIVE_LOW>;
+			sbs,i2c-retry-count = <2>;
+			sbs,poll-retry-count = <10>;
+		};
+
 		wm8962: audio-codec@1a {
 			compatible = "wlf,wm8962";
 			reg = <0x1a>;
