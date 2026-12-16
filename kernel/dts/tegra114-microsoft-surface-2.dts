@@ -591,6 +591,8 @@
 
 &{/host1x@50000000/vi@54080000} {
 	status = "okay";
+	/* VI registers only; the CSI block at +0x800 is its own device */
+	reg = <0x54080000 0x800>;
 	assigned-clocks = <&tegra_car TEGRA114_CLK_VI>,
 			  <&tegra_car TEGRA114_CLK_CILAB>,
 			  <&tegra_car TEGRA114_CLK_CILCD>,
@@ -612,6 +614,8 @@
 			 <&tegra_car TEGRA114_CLK_CILCD>,
 			 <&tegra_car TEGRA114_CLK_CILE>;
 		clock-names = "csi", "cilab", "cilcd", "cile";
+		power-domains = <&pd_venc>;
+		avdd-dsi-csi-supply = <&avdd_dsi_csi>;
 		#address-cells = <1>;
 		#size-cells = <0>;
 
