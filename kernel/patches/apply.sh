@@ -137,4 +137,5 @@ PY4
 echo "ltl106hl02 keep-on applied"
 python3 "$(dirname "$0")/unisphere_fixes.py" "$K"
 python3 "$(dirname "$0")/efi_restart.py" "$K"
+python3 "$(dirname "$0")/soctherm_fw_levels.py" "$K"
 echo "patches applied"
