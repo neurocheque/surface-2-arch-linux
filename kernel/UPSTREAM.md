@@ -16,20 +16,6 @@ Status values: **todo**, **ready** (verified on hardware, patch written), **sent
 | 4d | `drivers/soc/tegra/fuse/speedo-tegra114.c` | `tegra114_init_speedo_data()` computes the CPU/SoC speedo values but never stores them in `tegra_sku_info` (Tegra124/210 do). The Tegra114 DFLL CVB tables are evaluated with speedo 0, the c0 terms overflow `mv * 1000` in `round_cvb_voltage()`, and every OPP is clamped to 1000 mV, so the DFLL can't exceed what 1.0 V allows (1.45 GHz instead of 1.9125 GHz). | Store `cpu_speedo_value`/`soc_speedo_value` (`patches/speedo114.py`). Also worth a separate overflow guard in `round_cvb_voltage()`. | **Doesn't help yet:** fuse `0x12c` reads 3,817,664 (0x3A40C0), not a plain speedo, so the value still overflows. Needs the downstream Tegra 11 speedo decoding before it can be stored. | investigating |
 | 5 | `drivers/i2c/i2c-core-base.c` | The I2C core rejects 7-bit address 0x00 even for DT-described clients. The Surface RT/2 Type Cover answers there. | Allow 0x00 when the client comes from firmware/DT. Likely contentious (general-call address); may need a quirk flag. | Yes. | todo |
 | 6 | `arch/arm/boot/dts/nvidia/tegra114.dtsi` | The DFLL node lacks the required `nvidia,sample-rate`, so clk-dfll fails with -EINVAL on every Tegra114 board and there's no CPU DVFS. | Add `nvidia,sample-rate = <12500>;` (Tegra124 value). | Yes: cpufreq-dt comes up, 17 OPPs, up to 1.9125 GHz. | ready |
-
-## Surface RT/2 platform support (new code, needs a proper series)
-
-| # | Area | What | Status |
-|---|------|------|--------|
-| 7 | `arch/arm/boot/dts/nvidia/tegra114-microsoft-surface-2*.dts` | Board DT (base + DFLL variant). | todo, after the above lands |
-| 8 | `arch/arm/mach-tegra` | Skip the secure-only EVP/SB_CTRL writes when running non-secure under TrustZone. Needs a clean detection method, not a hard-coded board check. | todo |
-| 9 | `platsmp-surface.c` | Secondary CPUs via the ACPI parking protocol on arm32. | todo (design discussion first) |
-| 10 | `i2c-hotplug-gpio.c` | Type Cover hotplug I2C mux driver (from Open-RT). | todo, check whether someone already posted it |
-| 11 | `clk-tegra114.c` display | Don't re-parent DISP1/DISP2/DSI when the firmware framebuffer is live. | local-only for now (better: simpledrm/handover) |
-| 12 | EFI stub `dtb=` | Always honour `dtb=` even when Secure Boot state is unknown. | local-only (jailbreak-specific) |
-
-## Before sending
-
-- Use `scripts/get_maintainer.pl` for the To/Cc lists, and find each bug's origin commit for the `Fixes:` tag.
-- Run `scripts/checkpatch.pl --strict` on each patch.
-- Send from the open-source email: one patch per bug, generic bugs first (1 to 4).
+| 13 | `drivers/media/platform/nvidia/tegra-vde` | `vde->lock` is taken in the m2m `.device_run()` and released from the decode-complete work item, i.e. by another task: `DEBUG_LOCKS_WARN_ON(__owner_task(owner) != get_current())` on the first frame. Also returns from `pm_suspend` with the lock held on error. | Drop the lock; m2m already serializes jobs. Use `v4l2_m2m_suspend()/resume()` for system sleep (`patches/upstream/0007-*`). | Yes: kit26+, 720p decodes bit-exact, no warning. | ready (Fixes tag from a mirror; verify against a full tree) |
+| 14 | `drivers/staging/media/tegra-video` | No Tegra114 support. | Reuse tegra20.c: CSI-B on the CIL-C brick, external MIPI cal, T114 clocks (`patches/tegra114_vi.py`). Plus DT binding compatibles. | Yes: both cameras stream (kit30). | needs cleanup + RAW10 layout answer |
+| 15 | `drivers/media/i2c/ov5693.c` | PLL settings assume a 19.2 MHz XVCLK. | Program 0x3098/0x3099/0x30b3 for 24 MHz (`patches/ov5693_24mhz.py`). | Yes: rear camera streams at 1296x972. | ready-ish |

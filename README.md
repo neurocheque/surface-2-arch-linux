@@ -27,13 +27,17 @@ There are two kernels:
 | Speakers / headphones | ✅ | ✅ | WM8962. Mainline needed three fixes (see [`kernel/UPSTREAM.md`](kernel/UPSTREAM.md)) |
 | Reboot / shut down | ✅ | ✅ | mainline needed EFI power-off on arm32 |
 | Rotation, accelerometer | ✅ | ✅ | `auto-rotate` (see [tablet tuning](#step-8--tablet-tuning-recommended)) |
+| Battery percentage | ❌ | ✅ | SBS gauge at I²C 0x0b; the bus must run at 100 kHz ([UniSphere](kernel/UNISPHERE-PORT.md)) |
+| Microphones | ❌ | ✅ | WM8962 digital mics (GPIO2/GPIO5); set the `Input Mode` mixer to `Digital` |
+| H.264 hardware decoding | ❌ | ✅ Baseline/Main (CAVLC) up to 1080p | mainline `tegra-vde`, GStreamer `v4l2slh264dec`, bit-exact. High profile/CABAC needs NVIDIA's AVP firmware |
+| Cameras (rear OV5693, front AR0330) | ❌ | ✅ raw frames | Tegra114 support in staging `tegra-video`. No ISP: frames are raw Bayer in the VI's 7+7-bit layout (`tools/raw2png.py`). Rear full resolution doesn't stream yet |
+| GPU (3D, GLES 2.0) | ❌ | ✅ headless | UniSphere's Grate/Mesa in `/opt/grate` on the render-only `tegra-drm`; not yet used by the desktop (needs the real display driver) |
 
 | Doesn't work | Why |
 |---|---|
 | **USB port under Linux** (keyboards, sticks, everything) | The 5.17 kernel brings up the USB host but never sees a device (`tegra-phy … suspend ok`). Mainline describes the port as a host with VBUS on, but that's **untested**. The UEFI firmware *can* read USB, which is why a USB stick works for installing. |
-| Battery percentage (the battery itself works, and the tablet runs fine unplugged) | The device tree has no fuel-gauge node, and the gauge hasn't been found yet. The battery still charges normally. See [Battery](#battery-research-wanted). |
-| Bluetooth, cameras | No driver or device-tree support yet. Microphones are untested on mainline. |
-| GPU acceleration | No 3D driver for Tegra 4 in Mesa. 2D acceleration through `xf86-video-opentegra` is in progress (see [Performance](#performance-whats-possible-what-isnt)). |
+| Bluetooth | Needs the `FP62_WIN7` firmware from a **first-generation Surface RT** recovery image (the Surface 2's own firmware doesn't work with `mwifiex`). UART and scripts are ready ([UniSphere port](kernel/UNISPHERE-PORT.md)) |
+| Memory clock 792 MHz | Runs at 408 MHz. The board's own timing table is dumped, but a wrong table corrupts memory, so the conversion is being done carefully |
 | Netflix, Disney+, Prime Video (DRM video) | Widevine has no 32-bit ARM Linux build anymore. That's a licensing wall, not a driver one. |
 | Booting from microSD | The firmware can't boot from it. (Linux can use it as storage.) |
 
