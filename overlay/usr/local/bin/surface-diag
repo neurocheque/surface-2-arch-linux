@@ -101,6 +101,13 @@ for a in tables:
         print(f"DSDT.dat     @ {dsdt:#010x} {len(d):6} bytes" + (" <-- contains DVF6" if b"DVF6" in d else ""))
 PY
 
+h "Type Cover hotplug (detect = gpio-144 / PS0; IRQ 'i2c-hotplug')"
+cov() { echo "detect: $(grep -m1 'gpio-144 ' /sys/kernel/debug/gpio 2>/dev/null | grep -oE ' (in|out) +(hi|lo)' | tr -s ' ')  irq: $(awk '/i2c-hotplug/{print $2}' /proc/interrupts)  cover-dev: $(ls /sys/bus/i2c/devices/ 2>/dev/null | grep -c '^5-0000')"; }
+cov; dmesg | grep -iE 'hotplug|i2c-cover|07DA' | tail -6
+echo ">>> DETACH the Type Cover, wait 3 s, REATTACH it - you have 20 seconds <<<"
+for s in $(seq 1 20); do sleep 1; echo "t=${s}s $(cov)"; done
+dmesg | grep -iE 'hotplug|i2c-cover|07DA|i2c 5-|i2c-5' | tail -10
+
 h "Bluetooth / Wi-Fi / video"
 ls -l /dev/ttyTHS* 2>/dev/null || echo "no /dev/ttyTHS* (UART-D not on serial-tegra)"
 dmesg | grep -iE 'mwifiex.*(version|FW|driver)|ttyTHS|serial-tegra' | tail -4
