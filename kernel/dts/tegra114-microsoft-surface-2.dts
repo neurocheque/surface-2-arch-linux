@@ -94,7 +94,8 @@
 
 	i2c@7000c500 {
 		status = "okay";
-		clock-frequency = <400000>;
+		/* 100 kHz: the SBS gauge is an SMBus device and NAKs at 400 kHz (UniSphere's DT uses 100 kHz too). */
+		clock-frequency = <100000>;
 
 		/* Smart battery (SBS) gauge. From UniSphere Systems' Surface 2 kit (GPL-2.0). */
 		battery@b {
@@ -108,6 +109,8 @@
 		wm8962: audio-codec@1a {
 			compatible = "wlf,wm8962";
 			reg = <0x1a>;
+			/* Digital mics: GPIO2 = DMICCLK, GPIO5 = DMICDAT (input). From UniSphere's kit. */
+			gpio-cfg = <0x0000 0x0013 0x0000 0x0000 0x8014 0x0000>;
 			interrupt-parent = <&gpio>;
 			interrupts = <TEGRA_GPIO(X, 3) IRQ_TYPE_LEVEL_HIGH>;
 			DCVDD-supply = <&stub_audio>;
@@ -414,7 +417,8 @@
 			"Headphone Jack", "HPOUTR",
 			"Headphone Jack", "HPOUTL",
 			"Int Spk", "SPKOUTR",
-			"Int Spk", "SPKOUTL";
+			"Int Spk", "SPKOUTL",
+			"DMICDAT", "Digital Mic";
 		nvidia,i2s-controller = <&tegra_i2s1>;
 		nvidia,audio-codec = <&wm8962>;
 		nvidia,hp-det-gpios = <&gpio TEGRA_GPIO(W, 2) GPIO_ACTIVE_LOW>;
