@@ -1,0 +1,102 @@
+From: Siddharth Chintamaneni <sidchintamaneni@gmail.com>
+Subject: [PATCH v2] ASoC: wm8962: don't turn off SYSCLK that configure_bclk()
+ didn't turn on
+
+wm8962_configure_bclk() needs SYSCLK running to read back DSPCLK_DIV.
+When the bias level is below SND_SOC_BIAS_ON, it sets SYSCLK_ENA, reads
+the divider, and then clears SYSCLK_ENA again.
+
+However, it clears SYSCLK_ENA unconditionally even when SYSCLK was
+already enabled before wm8962_configure_bclk() ran. DAPM can hold the
+SYSCLK supply widget on below SND_SOC_BIAS_ON (for example,
+wm8962_mic_detect() forces it on for microphone detection). Clearing
+SYSCLK_ENA behind DAPM's back leaves DAPM believing SYSCLK is still
+enabled so it never re-enables it; the codec then runs without a clock,
+the DC servo times out, and the DAC stays silent.
+
+Track whether wm8962_configure_bclk() enabled SYSCLK itself and only
+clear SYSCLK_ENA in that case.
+
+wm8962_configure_bclk() is called from wm8962_set_bias_level() under
+the DAPM mutex, but from wm8962_hw_params() without it, so DAPM could
+change the bias level and SYSCLK_ENA while the sequence is in progress.
+Take the DAPM mutex in wm8962_hw_params() around the bias level check
+and the call, so the whole sequence runs with DAPM state stable.
+
+Tested on a Microsoft Surface 2 (Tegra114 + WM8962) with mic detection
+enabled: before, every stream logged "DC servo timed out" and played
+silence; after, SYSCLK stays on and playback works.
+
+Fixes: 75704ecfbb41 ("ASoC: wm8962: Enable SYSCLK provisonally before fetching generated DSPCLK_DIV")
+Signed-off-by: Siddharth Chintamaneni <sidchintamaneni@gmail.com>
+---
+v2:
+- Hold the DAPM mutex around wm8962_configure_bclk() in
+  wm8962_hw_params(), so DAPM can't change the bias level or
+  SYSCLK_ENA between the check, the provisional enable and the
+  restore (reported by the Sashiko review of v1).
+
+v1: https://lore.kernel.org/all/20261216053028.14001-1-sidchintamaneni@gmail.com/
+
+  sound/soc/codecs/wm8962.c | 20 +++++++++++++++++---
+  1 file changed, 17 insertions(+), 3 deletions(-)
+
+diff --git a/sound/soc/codecs/wm8962.c b/sound/soc/codecs/wm8962.c
+index a48686852..7005fd2c1 100644
+--- a/sound/soc/codecs/wm8962.c
++++ b/sound/soc/codecs/wm8962.c
+@@ -2472,6 +2472,7 @@ static void wm8962_configure_bclk(struct snd_soc_component *component)
+ 	int clocking2 = 0;
+ 	int clocking4 = 0;
+ 	int aif2 = 0;
++	bool sysclk_forced = false;
+ 
+ 	if (!wm8962->sysclk_rate) {
+ 		dev_dbg(component->dev, "No SYSCLK configured\n");
+@@ -2503,11 +2504,17 @@ static void wm8962_configure_bclk(struct snd_soc_component *component)
+ 
+ 	/* DSPCLK_DIV can be only generated correctly after enabling SYSCLK.
+ 	 * So we here provisionally enable it and then disable it afterward
+-	 * if current bias_level hasn't reached SND_SOC_BIAS_ON.
++	 * if current bias_level hasn't reached SND_SOC_BIAS_ON. If SYSCLK
++	 * is already running (DAPM may hold it on below BIAS_ON, e.g. for
++	 * microphone detection), leave it alone.
+ 	 */
+-	if (snd_soc_dapm_get_bias_level(dapm) != SND_SOC_BIAS_ON)
++	if (snd_soc_dapm_get_bias_level(dapm) != SND_SOC_BIAS_ON &&
++	    !(snd_soc_component_read(component, WM8962_CLOCKING2) &
++	      WM8962_SYSCLK_ENA)) {
+ 		snd_soc_component_update_bits(component, WM8962_CLOCKING2,
+ 				WM8962_SYSCLK_ENA_MASK, WM8962_SYSCLK_ENA);
++		sysclk_forced = true;
++	}
+ 
+ 	/* DSPCLK_DIV field in WM8962_CLOCKING1 register is used to generate
+ 	 * correct frequency of LRCLK and BCLK. Sometimes the read-only value
+@@ -2519,7 +2526,7 @@ static void wm8962_configure_bclk(struct snd_soc_component *component)
+ 	usleep_range(500, 1000);
+ 	dspclk = snd_soc_component_read(component, WM8962_CLOCKING1);
+ 
+-	if (snd_soc_dapm_get_bias_level(dapm) != SND_SOC_BIAS_ON)
++	if (sysclk_forced)
+ 		snd_soc_component_update_bits(component, WM8962_CLOCKING2,
+ 				WM8962_SYSCLK_ENA_MASK, 0);
+ 
+@@ -2706,8 +2713,15 @@ static int wm8962_hw_params(struct snd_pcm_substream *substream,
+ 	dev_dbg(component->dev, "hw_params set BCLK %dHz LRCLK %dHz\n",
+ 		wm8962->bclk, wm8962->lrclk);
+ 
++	/*
++	 * wm8962_configure_bclk() briefly enables SYSCLK depending on the
++	 * bias level; hold the DAPM mutex so DAPM can't change either
++	 * underneath it. The BIAS_PREPARE caller already runs under it.
++	 */
++	snd_soc_dapm_mutex_lock(dapm);
+ 	if (snd_soc_dapm_get_bias_level(dapm) == SND_SOC_BIAS_ON)
+ 		wm8962_configure_bclk(component);
++	snd_soc_dapm_mutex_unlock(dapm);
+ 
+ 	return 0;
+ }
+-- 
+2.50.1

@@ -99,5 +99,10 @@ All entries are from 2026-12-03 unless noted.
 - **`tegra-drm` display** (`boot-drm`, kit16): the LTL106HL02 panel lights up at boot (1920x1080, X on `modesetting`). But every later modeset (xrandr rotate, output off/on, and so DPMS too) leaves it **black with the backlight on**, and logs `tegra-dsi: MIPI calibration failed: -110` (the boot enable logs it too, but works). A register dump before and after an off/on showed the **DSI and DC registers identical**, so the Tegra side comes back and the panel doesn't wake from display-off/sleep. kit17/kit18 keep the panel on across modesets (experimental, untested); kit18 also enables `DRM_TEGRA_STAGING` for `xf86-video-opentegra`. Default stays `boot-fast`.
 - **Type Cover:** on 2 of 7 boots a cover attached at boot wasn't detected (the detect GPIO read low; hotplug IRQ never fired). Reattaching fixes it.
 
+- 2026-12-15 **CPU really ran at half speed.** perf measured 724 MHz while cpufreq reported 1.91 GHz. Cause 1: the Surface UEFI leaves soctherm level 1 armed as a light CPU throttle at 30 C, and mainline keeps it, so the CCLK_G skipper held 50%. Disarming firmware levels in `soctherm_init()` (kit22) gave a measured **1451 MHz**. Cause 2: every DFLL OPP is 1.0 V because `speedo-tegra114.c` never stores the speedo value and the CVB math overflows, which caps the clock at about 1.45 GHz (open).
+- 2026-12-15 **Restart without the power button:** arm32 restarts through EFI ResetSystem now (kit21+). Confirmed: kit22 restarted on its own. kit23 is the default.
+- 2026-12-15 Lesson: never read FUSE registers raw through `/dev/mem`. With the fuse clock gated it hangs the bus (the tablet froze). Read `/sys/bus/nvmem/devices/fuse/nvmem` instead.
+- 2026-12-16 wm8962 SYSCLK fix sent upstream (v1); Sashiko flagged a DAPM race; v2 takes the DAPM mutex in `hw_params`.
+
 **Lessons**
 - Bridge: a `device_commit_files` upload of `cmd.sh` can land late or not at all. Write `cmd.sh` directly into the shared folder and check its `# id=` line before waiting for output.
