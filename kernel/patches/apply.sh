@@ -1,29 +1,28 @@
 #!/bin/bash
 # Apply the Surface 2 local patches to a kernel tree:  apply.sh <linux-src>
 set -e
-K=${1:?linux source dir}; P=$(cd "$(dirname "$0")" && pwd)
+K=${1:?linux source dir}
+P=$(CDPATH= cd -- "$(dirname "$0")" && pwd -P)
 
 # Resolve globs before git changes directory. Never let a failed git apply
 # hide on the left of && (where Bash ignores set -e).
 apply_once() {
   local dir=$1
   shift
-  # For a kernel tarball unpacked inside this repo, git otherwise finds
-  # the outer checkout and silently skips all paths, even in reverse checks.
-  local GIT_CEILING_DIRECTORIES
-  GIT_CEILING_DIRECTORIES=$(cd "$K" && cd -P .. && pwd -P)
-  export GIT_CEILING_DIRECTORIES
   if (( $# != 1 )) || [[ ! -f $1 ]]; then
     echo "Expected exactly one patch, got: $*" >&2
     exit 1
   fi
   local patch=$1
-  local -a args=()
-  if [[ -n $dir ]]; then args+=(--directory="$dir"); fi
-  if git -C "$K" apply -R --check "${args[@]}" "$patch" 2>/dev/null; then
+  # A parent checkout can make git silently skip all paths, even for
+  # reverse checks. Pin both roots to the kernel tree. File-only apply
+  # also works on an unpacked kernel without a .git directory.
+  local -a apply=(git -C "$K" --git-dir=.git --work-tree=. apply)
+  if [[ -n $dir ]]; then apply+=(--directory="$dir"); fi
+  if "${apply[@]}" -R --check "$patch" 2>/dev/null; then
     echo "${patch##*/} already applied"
   else
-    git -C "$K" apply "${args[@]}" "$patch"
+    "${apply[@]}" "$patch"
     echo "${patch##*/} applied"
   fi
 }
