@@ -2,6 +2,32 @@
 # Apply the Surface 2 local patches to a kernel tree:  apply.sh <linux-src>
 set -e
 K=${1:?linux source dir}; P=$(cd "$(dirname "$0")" && pwd)
+
+# Resolve globs before git changes directory. Never let a failed git apply
+# hide on the left of && (where Bash ignores set -e).
+apply_once() {
+  local dir=$1
+  shift
+  # For a kernel tarball unpacked inside this repo, git otherwise finds
+  # the outer checkout and silently skips all paths, even in reverse checks.
+  local GIT_CEILING_DIRECTORIES
+  GIT_CEILING_DIRECTORIES=$(cd "$K" && cd -P .. && pwd -P)
+  export GIT_CEILING_DIRECTORIES
+  if (( $# != 1 )) || [[ ! -f $1 ]]; then
+    echo "Expected exactly one patch, got: $*" >&2
+    exit 1
+  fi
+  local patch=$1
+  local -a args=()
+  if [[ -n $dir ]]; then args+=(--directory="$dir"); fi
+  if git -C "$K" apply -R --check "${args[@]}" "$patch" 2>/dev/null; then
+    echo "${patch##*/} already applied"
+  else
+    git -C "$K" apply "${args[@]}" "$patch"
+    echo "${patch##*/} applied"
+  fi
+}
+
 cp "$P/i2c-hotplug-gpio.c" "$K/drivers/i2c/muxes/"
 grep -q I2C_HOTPLUG_GPIO "$K/drivers/i2c/muxes/Makefile" || \
   sed -i 's/^obj-$(CONFIG_I2C_MUX_GPIO)/obj-$(CONFIG_I2C_HOTPLUG_GPIO)\t+= i2c-hotplug-gpio.o\n&/' "$K/drivers/i2c/muxes/Makefile"
@@ -104,13 +130,9 @@ PY2
 echo "pll_p_out1 9.6 MHz init applied"
 # wm8962: configure_bclk() turned SYSCLK off behind DAPM (silent DAC, "DC servo timed out").
 # Apply the exact patch sent upstream (patches/upstream/0003-ASoC-wm8962-*.patch).
-P3=$(ls "$(dirname "$0")"/upstream/0003-ASoC-wm8962-*.patch)
-if git -C "$K" apply -R --check "$P3" 2>/dev/null; then echo "wm8962 upstream patch already applied"
-else git -C "$K" apply "$P3" && echo "wm8962 upstream patch applied"; fi
+apply_once "" "$P"/upstream/0003-ASoC-wm8962-*.patch
 # tegra-vde: cross-task mutex unlock fix (patches/upstream/0007-*).
-P7=$(ls "$(dirname "$0")"/upstream/0007-media-tegra-vde-*.patch)
-if git -C "$K" apply -R --check "$P7" 2>/dev/null; then echo "tegra-vde lock patch already applied"
-else git -C "$K" apply "$P7" && echo "tegra-vde lock patch applied"; fi
+apply_once "" "$P"/upstream/0007-media-tegra-vde-*.patch
 # Power-off: arm32 never registers the EFI power-off handler (efi_poweroff_required() is
 # __weak false), and the Palmas PMIC power-off doesn't work under the Surface's TrustZone ->
 # "reboot: Power down" then hang with RCU stalls. Reboot already uses EFI ResetSystem, so use
@@ -141,10 +163,7 @@ PY4
 echo "ltl106hl02 keep-on applied"
 python3 "$(dirname "$0")/unisphere_fixes.py" "$K"
 # UniSphere's own mwifiex patch for the Windows RT FP62 firmware (GPL-2.0, applies to 7.4 as-is)
-U2=$(ls "$(dirname "$0")"/unisphere/0002-wifi-mwifiex-*.patch)
-M=drivers/net/wireless/marvell/mwifiex
-if git -C "$K" apply -R --check --directory=$M "$U2" 2>/dev/null; then echo "unisphere mwifiex 0002 already applied"
-else git -C "$K" apply --directory=$M "$U2" && echo "unisphere mwifiex 0002 applied"; fi
+apply_once drivers/net/wireless/marvell/mwifiex "$P"/unisphere/0002-wifi-mwifiex-*.patch
 python3 "$(dirname "$0")/efi_restart.py" "$K"
 python3 "$(dirname "$0")/soctherm_fw_levels.py" "$K"
 python3 "$(dirname "$0")/speedo114.py" "$K"
