@@ -178,7 +178,7 @@ Everything in it was tested on a real Surface 2:
 | Firefox `user.js` + `policies.json` | Few content processes, no smooth scrolling or animations, unloads tabs when memory is low, **uBlock Origin** preinstalled (less JavaScript to run, and every pixel is drawn by the CPU) |
 | Snappy UI | CPU floor raised to ~1 GHz on mainline (`cpu-snappy.service`, so a tap doesn't start from 306 MHz), the PNG icon theme `AdwaitaLegacy` (the SVG one starts a sandboxed `glycin` renderer for each icon), no GTK animations, no Notes/Clipman autostart. **Not** xfwm4 outline moves: their server grab got stuck with touch input |
 | Speakers unmuted, PipeWire + `pavucontrol` | WM8962 codec works; the ALSA mixer starts with the speaker path off |
-| mpv: `hwdec=no`, YouTube at 720p **H.264** | No hardware video decode; H.264 is the cheapest codec to decode in software. 720p plays, 1080p doesn't. Avoid YouTube in Firefox (VP9/AV1) |
+| mpv: `hwdec=no`, YouTube at 720p **H.264** | This preset uses software decoding on both kernels. 720p H.264 plays, 1080p doesn't. Avoid YouTube in Firefox (VP9/AV1). Mainline also has a separate [GStreamer hardware decode path](kernel/README.md#testing-h264-decoding). |
 | Auto-rotate (`auto-rotate`) | Reads the HID accelerometer directly. It uses the **Windows** axis convention (upright: y=−1 g, face up: z=−1 g), so `iio-sensor-proxy` reports "face-down"/"undefined" and is masked. Locked to landscape while the Type Cover is attached |
 | Power button → **Ask** | Only `s2idle` exists and `cpuidle.off=1`, so suspend saves almost nothing and resume is untested |
 | **Onboard** keyboard, docked at the bottom, keyboard button in the top panel, also on the lock and login screens | See below |
@@ -195,7 +195,7 @@ Everything in it was tested on a real Surface 2:
 - **Where the lag comes from now:** drawing. Without a GPU driver, the CPU draws every pixel of the 1920×1080 screen: Firefox, scrolling, window moves and video scaling.
 - **GPU:** Mesa has no driver for Tegra 4's GR3D. The libre-tegra project has an experimental `grate` Gallium branch with Tegra114 support (see [ROADMAP](ROADMAP.md)). Even then, GTK3/XFCE would still draw with cairo on the CPU.
 - **2D acceleration (in progress):** mainline supports the Tegra114 GR2D/GR3D engines through host1x. `xf86-video-opentegra` supports Tegra114 and uses them for EXA (copies and fills), Render and Xv overlays. It needs the `tegra-drm` display kernel, which still loses the panel after a modeset.
-- **Video:** use mpv at 720p H.264 (software decode). DRM-protected services can't work (no 32-bit Widevine).
+- **Video:** use mpv at 720p H.264 for software playback. On mainline, test progressive Baseline/Main CAVLC with [the VDE check](kernel/README.md#testing-h264-decoding). Main profile alone doesn't tell you whether the stream uses CABAC, which this driver rejects. DRM-protected services can't work (no 32-bit Widevine).
 - **Sensors (for whoever adds auto-rotate, ambient light etc.):** a HID sensor hub on `i2c-0 0x28` (`045E:07BD`) exposes `accel_3d`, `gyro_3d`, `dev_rotation` and `als` via IIO. There's also `nct1008` (temperature, `2-004c`), `tps65090` (charger, `4-0048`) and `palmas` (PMIC/RTC, `4-0058`).
 
 ---

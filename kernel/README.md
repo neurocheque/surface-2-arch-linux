@@ -60,6 +60,35 @@ The first mainline test showed a black screen, and recovering meant a full reins
 2. `kswitch try fast` → reboot. Check `scaling_cur_freq` and `scaling_available_frequencies` under `/sys/devices/system/cpu/cpu0/cpufreq/`, then run something heavy and watch for crashes.
 3. Only when a kernel works: `kswitch promote safe|fast|FILE`. Back to Open-RT's kernel: `kswitch default-old`.
 
+## Testing H.264 decoding
+
+Boot a mainline kernel (`boot-fast` is enough, no need to switch to
+`boot-drm`). From the repo root, run [`tools/test-tegra-vde.sh`](../tools/test-tegra-vde.sh)
+as the desktop user. It needs FFmpeg with libx264, GStreamer tools, the base,
+good and bad plugins (including `y4menc`, `h264parse` and `v4l2codecs`), awk,
+coreutils and diffutils. Check `gst-inspect-1.0 v4l2slh264dec` if detection fails.
+Check access to the media and video devices and look for `tegra-vde` in
+the kernel log. The installer kernel (5.17) lacks this path.
+
+The test generates two progressive CAVLC clips of 24 frames each, 720p
+Baseline and 1080p Main with B-frames. It requests `v4l2slh264dec` explicitly
+and compares every decoded frame with FFmpeg in display order. A missing
+decoder, timeout, short output or pixel mismatch fails the test. Check the
+kernel log for new lock warnings when testing patch 0007, even on a pass.
+Use `tools/test-tegra-vde.sh --software-check` with `openh264dec` to check
+the comparison on a development host without VDE.
+
+This isolates decoding from the network and display. For a separate visual
+check with a compatible local file (video only), run
+
+```sh
+gst-launch-1.0 filesrc location=sample.mp4 ! qtdemux ! h264parse ! \
+    v4l2slh264dec ! videoconvert ! autovideosink
+```
+
+Keep a software path for CABAC and field pictures. A pass here says nothing
+about real-time playback, audio sync or which decoder a player selects.
+
 ## Command bridge (bridge/)
 The tablet runs `surface-bridge.service` (`bridge/agent.sh`). It polls a host over SSH for `cmd.sh`, runs each new `# id=N` once, and uploads `out/N.out`. On the host, `bridge/gate.sh` is the forced command for the tablet's key, so the key can only `get`, `put` and fetch `file`s. Set it up with `bridge/bootstrap.sh user@host`. Commands that reboot must guard themselves with a `/root/.done-N` marker.
 
