@@ -246,19 +246,15 @@ The installer stick is GPT with a single FAT32 partition holding Open-RT's WinPE
 - **pacman 7's download sandbox needs Landlock**, which the 5.17 kernel doesn't have (`restricting filesystem access failed because Landlock is not supported by the kernel` → `failed to retrieve some files`). `setup-desktop` adds `DisableSandbox` to `/etc/pacman.conf`. It also adds `IgnorePkg = linux-armv7`, because Arch's own kernel is never booted here. (The mainline kernel in `kernel/` has Landlock, so the sandbox could come back once that's the default.)
 - **macOS:** it never auto-mounts EFI System Partitions (`diskutil mount diskNs1`). Raw `dd` needs Full Disk Access.
 
-## Battery (research wanted)
+## Battery
 
-`/sys/class/power_supply` is empty: the Surface 2 DTB doesn't describe a fuel gauge. The battery itself works (charges, runs the tablet unplugged). What we know so far (`i2cdetect -r`, Dec 2026):
+✅ Works on the mainline kernel (kit26+): a Smart Battery (SBS) gauge at I²C `0x0b` on `i2c@7000c500`, battery-detect on GPIO PJ5, standard `sbs-battery` driver, shown by upower and the panel indicator (`sbs-2-000b`: charge, status, voltage, current, cycle count, design vs. full capacity).
 
-| Bus | Address | Status |
-|---|---|---|
-| i2c-0 | `0x08` | No driver. Byte registers `24 04 03 35 00 00 98 20 03 00 00 00 01 fa 02 64 00 04 09…`, constant over 90 s while unplugged and replugged, so probably **not** the gauge |
-| i2c-0 | `0x28` | HID sensor hub (accel/gyro/ALS) |
-| i2c-2 | `0x2d`, `0x4a`, `0x4b` | No driver, not SBS/bq27xxx-shaped |
-| i2c-4 | `0x48` | TPS65090 (charger + power FETs); `tps65090-charger` has no DT node, so no AC/charging status yet |
-| i2c-4 | `0x58–0x5b` | Palmas PMIC |
+Two catches, found with the help of [UniSphere Systems' research](kernel/UNISPHERE-PORT.md):
+- **The gauge only answers at 100 kHz** (it's an SMBus device). The bus ran at 400 kHz, so it NAKed every read, which is why earlier `i2cdetect` scans didn't find anything at `0x0b`.
+- Its serial number comes back with a bad PEC checksum; `patches/sbs_serial_pec.py` treats that one field as unavailable instead of failing.
 
-There's no SBS battery (`0x0b`) or TI bq27xxx (`0x55`) on any Tegra I²C bus. Next things to try: a `tps65090-charger` DT node (AC online + charging/done), and checking whether the gauge sits behind the HID sensor hub. If you have a Surface 2 and a lead, please open an issue.
+Not done yet: a `tps65090-charger` node for the "AC online" status (the battery's own charging/discharging status already works).
 
 ---
 

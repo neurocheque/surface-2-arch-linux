@@ -5,7 +5,8 @@ Linux **7.4-rc5**, plus a Surface 2 device tree ported from Open-RT's 5.17 DTB, 
 **Status (2026-12-09):** in daily use on the author's tablet as the default kernel (`boot-fast.efi`).
 - **Working:** eMMC, Wi-Fi, Type Cover, touch, sensors and auto-rotate, sound (speakers and headphones), reboot and shutdown, and **all 4 CPUs with DVFS up to 1.9125 GHz**. The display uses `simpledrm` on the UEFI framebuffer, with X on `modesetting`.
 - **Experimental:** `boot-drm.efi`, the real `tegra-drm` display driver with the DSI panel. It works at boot, but the panel goes black after any later modeset.
-- **Not yet:** USB host (untested), battery status, GPU and 2D acceleration, and deeper CPU idle states.
+- **Also working (kit26+):** battery status, digital microphones, H.264 hardware decoding (`tegra-vde`), both cameras (raw frames), and headless GLES2 on the GPU (Grate/Mesa).
+- **Not yet:** USB host (untested), the GPU driving the desktop (needs `tegra-drm`, which currently kills touch), Bluetooth (firmware), EMC 792 MHz, and deeper CPU idle states.
 
 Generic mainline bugs found on the way, and their upstream status: [`UPSTREAM.md`](UPSTREAM.md).
 
